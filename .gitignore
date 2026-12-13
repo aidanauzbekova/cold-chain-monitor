@@ -1,0 +1,5 @@
+config.json
+coldchain.db
+chats.json
+__pycache__/
+.venv/
