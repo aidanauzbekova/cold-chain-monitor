@@ -1,0 +1,5 @@
+pyserial>=3.5
+paho-mqtt>=2.0
+flask>=3.0
+requests>=2.31
+certifi>=2023.0

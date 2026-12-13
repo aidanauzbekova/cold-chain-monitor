@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cold Chain Monitor</title>
+<script src="/static/chart.umd.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", Arial, sans-serif; background: #eef2f5; color: #1d2b36; }
+  header { background: #0b5f7a; color: #fff; padding: 14px 24px; display: flex; align-items: center; gap: 12px; }
+  header h1 { font-size: 20px; margin: 0; font-weight: 600; }
+  header .sub { opacity: .8; font-size: 13px; }
+  main { display: grid; grid-template-columns: 320px 1fr; gap: 16px; padding: 16px 24px; max-width: 1300px; margin: 0 auto; }
+  .panel { background: #fff; border-radius: 10px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .panel h2 { margin: 0 0 12px; font-size: 15px; color: #0b5f7a; font-weight: 600; }
+  .card { border-radius: 10px; padding: 18px; color: #fff; background: #2e7d5b; transition: background .3s; }
+  .card.warn { background: #c0392b; }
+  .card.check { background: #d68910; }
+  .card.off { background: #6c7a86; }
+  .card .temp { font-size: 46px; font-weight: 700; margin-bottom: 8px; }
+  .row { display: flex; justify-content: space-between; padding: 3px 0; font-size: 14px; }
+  .row span:last-child { font-weight: 600; }
+  button { border: 0; border-radius: 6px; padding: 10px 14px; font-size: 14px; cursor: pointer; }
+  .btn-silence { background: #b9770e; color: #fff; width: 100%; margin-top: 14px; }
+  .btn-blue { background: #0b5f7a; color: #fff; }
+  .range { display: flex; gap: 8px; margin-top: 12px; align-items: end; }
+  .range label { font-size: 12px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .range input { padding: 8px; border: 1px solid #c8d3dc; border-radius: 6px; font-size: 14px; width: 100%; }
+  .right { display: grid; gap: 16px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td, th { text-align: left; padding: 6px 4px; border-bottom: 1px solid #edf0f2; }
+  th { color: #6c7a86; font-weight: 500; }
+  .journal { max-height: 330px; overflow-y: auto; }
+  .k-alarm { color: #c0392b; font-weight: 600; }
+  a.csv { font-size: 13px; color: #0b5f7a; }
+  #msg { font-size: 12px; color: #6c7a86; margin-top: 8px; min-height: 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } .two { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Cold Chain Monitor</h1>
+    <div class="sub">Холодильник с лекарствами · Arduino UNO → USB-шлюз (Python) → MQTT</div>
+  </div>
+</header>
+
+<main>
+  <div class="panel">
+    <h2>Состояние</h2>
+    <div id="card" class="card off">
+      <div class="temp" id="temp">—</div>
+      <div class="row"><span>Состояние</span><span id="zone">—</span></div>
+      <div class="row"><span>Диапазон</span><span id="range">—</span></div>
+      <div class="row"><span>Дверь</span><span id="door">—</span></div>
+      <div class="row"><span>Влажность</span><span id="hum">—</span></div>
+      <div class="row"><span>Связь</span><span id="link">—</span></div>
+      <div class="row" style="opacity:.8"><span>Обновлено</span><span id="updated">—</span></div>
+    </div>
+    <button class="btn-silence" onclick="silence()">🔕 Выключить звук на 2 минуты</button>
+
+    <h2 style="margin-top:20px">Допустимый диапазон, °C</h2>
+    <div class="range">
+      <label>Нижняя<input id="lo" type="number" step="0.5"></label>
+      <label>Верхняя<input id="hi" type="number" step="0.5"></label>
+      <button class="btn-blue" onclick="setRange()">Сохранить</button>
+    </div>
+    <div id="msg"></div>
+  </div>
+
+  <div class="right">
+    <div class="panel">
+      <h2>Температура за 6 часов</h2>
+      <canvas id="chart" height="110"></canvas>
+    </div>
+    <div class="two">
+      <div class="panel">
+        <h2>Журнал событий</h2>
+        <div class="journal">
+          <table><thead><tr><th>Время</th><th>Событие</th><th>°C</th></tr></thead>
+          <tbody id="journal"></tbody></table>
+        </div>
+      </div>
+      <div class="panel">
+        <h2 id="repTitle">Отчёт за сутки</h2>
+        <table><tbody id="report"></tbody></table>
+        <p><a class="csv" href="/export.csv">⬇ Скачать данные за сегодня (CSV)</a></p>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const ALARMS = ["TEMP_HIGH", "TEMP_LOW", "DOOR_LEFT_OPEN", "SENSOR_FAIL"];
+let rangeTouched = false;
+document.getElementById("lo").addEventListener("input", () => { rangeTouched = true; });
+document.getElementById("hi").addEventListener("input", () => { rangeTouched = true; });
+
+const chart = new Chart(document.getElementById("chart"), {
+  type: "line",
+  data: { labels: [], datasets: [
+    { label: "Температура", data: [], borderColor: "#0b5f7a", borderWidth: 2, pointRadius: 0, tension: .3 },
+    { label: "Нижняя граница", data: [], borderColor: "#5dade2", borderWidth: 1.5, borderDash: [6, 4], pointRadius: 0 },
+    { label: "Верхняя граница", data: [], borderColor: "#e74c3c", borderWidth: 1.5, borderDash: [6, 4], pointRadius: 0 }
+  ]},
+  options: { animation: false, scales: { y: { suggestedMin: 0, suggestedMax: 40, title: { display: true, text: "°C" } } } }
+});
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+async function refresh() {
+  let data;
+  try {
+    const r = await fetch("/api/state");
+    data = await r.json();
+  } catch (e) {
+    return;
+  }
+  const s = data.state;
+  const card = document.getElementById("card");
+  card.className = "card";
+  if (!s.online) {
+    card.classList.add("off");
+  } else if (s.alarm) {
+    card.classList.add("warn");
+  } else if (s.zone === "CHECKING") {
+    card.classList.add("check");
+  }
+  document.getElementById("temp").textContent = s.tempC === null ? "—" : s.tempC + " °C";
+  document.getElementById("zone").textContent = s.alarm ? s.zoneRu + " · ТРЕВОГА" : s.zoneRu;
+  document.getElementById("range").textContent = s.lo === null ? "—" : s.lo + " … " + s.hi + " °C";
+  document.getElementById("door").textContent = s.door === "open" ? "открыта " + s.doorSec + " с" : (s.door ? "закрыта" : "—");
+  document.getElementById("hum").textContent = s.hum === null ? "—" : s.hum + " %";
+  document.getElementById("link").textContent = s.online ? "online, USB-шлюз" : "НЕТ СВЯЗИ";
+  document.getElementById("updated").textContent = s.updated || "—";
+  if (!rangeTouched && s.lo !== null) {
+    document.getElementById("lo").value = s.lo;
+    document.getElementById("hi").value = s.hi;
+  }
+
+  chart.data.labels = data.history.map(p => p.t);
+  chart.data.datasets[0].data = data.history.map(p => p.temp);
+  chart.data.datasets[1].data = data.history.map(p => p.lo);
+  chart.data.datasets[2].data = data.history.map(p => p.hi);
+  chart.update();
+
+  document.getElementById("journal").innerHTML = data.journal.map(j =>
+    `<tr><td>${esc(j.time)}</td><td class="${ALARMS.includes(j.kind) ? "k-alarm" : ""}">${esc(j.text)}</td><td>${j.temp === null ? "" : esc(j.temp)}</td></tr>`
+  ).join("");
+  document.getElementById("repTitle").textContent = "Отчёт за " + data.reportDate;
+  document.getElementById("report").innerHTML = data.report.map(r =>
+    `<tr><td>${esc(r[0])}</td><td><b>${esc(r[1])}</b></td></tr>`
+  ).join("");
+}
+
+async function silence() {
+  await fetch("/api/silence", { method: "POST" });
+  document.getElementById("msg").textContent = "Команда «выключить звук» отправлена";
+}
+
+async function setRange() {
+  const lo = document.getElementById("lo").value;
+  const hi = document.getElementById("hi").value;
+  const r = await fetch("/api/range", { method: "POST", headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({ lo: lo, hi: hi }) });
+  document.getElementById("msg").textContent = r.ok ? "Новый диапазон отправлен на плату" : "Введите числа";
+  rangeTouched = false;
+}
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

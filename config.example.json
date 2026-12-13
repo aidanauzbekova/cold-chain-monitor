@@ -1,0 +1,16 @@
+{
+  "serial_port": "auto",
+  "baud": 115200,
+
+  "mqtt_host": "broker.hivemq.com",
+  "mqtt_port": 8883,
+  "mqtt_tls": true,
+  "topic_prefix": "aidana/coldchain",
+  "device_id": "fridge01",
+
+  "telegram_token": "",
+  "telegram_users": ["your_telegram_username"],
+
+  "web_port": 8080,
+  "offline_after_sec": 45
+}
